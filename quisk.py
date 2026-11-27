@@ -193,6 +193,16 @@ for f2 in range(1, 13):
       if 300 <= x <= 5000 and x not in fftPreferedSizes:
         fftPreferedSizes.append(x)
 fftPreferedSizes.sort()
+rxGridMinWidth = 150		# narrowest sub-receiver graph in a grid of receivers
+
+def _SmallFactors(n):		# prime factors of n
+  f, p = [], 2
+  while n > 1:
+    while n % p == 0:
+      f.append(p)
+      n //= p
+    p += 1
+  return f or [1]
 
 def round(x):	# round float to nearest integer
   if x >= 0:
@@ -3044,8 +3054,10 @@ class MultiRxGraph(GraphScreen):
     self.waterfall_y_scale = conf.waterfall_y_scale
     self.waterfall_y_zero = conf.waterfall_y_zero
     self.split_unavailable = True
+    if multi_rx.columns > 1:	# a grid cell: the sizer sets the width
+      self.SetSizeHints(multi_rx.rx_pane_width, 1)
     width = self.originX + self.graph_width
-    self.tabX = width + (multi_rx.graph.width - width - multi_rx.rx_btn_width) // 2
+    self.tabX = width + (multi_rx.rx_pane_width - width - multi_rx.rx_btn_width) // 2
     self.popupX = self.tabX - multi_rx.rx_btn_width * 2
     self.multirx_index = index
     self.is_playing = False
@@ -3303,9 +3315,39 @@ class MultiReceiverScreen(wx.SplitterWindow):
     del rx_btn
     self.SetMinimumPaneSize(self.rx_btn_height)
     self.rx_btn_border = 5
-    width = data_width - self.rx_btn_width - self.rx_btn_border * 2
-    self.rx_data_width = fftPreferedSizes[0]
-    for x in fftPreferedSizes:
+    # Sub-receivers are stacked in one column of splitters, or with
+    # multirx_columns > 1 laid out in a grid of that many columns.
+    try:
+      self.columns = max(1, int(conf.multirx_columns))
+    except (AttributeError, TypeError, ValueError):
+      self.columns = 1
+    requested = self.columns
+    self.rx_grid_gap = 3
+    axes = self.graph.width - self.graph.graph_width	# Y axis labels and right margin
+    # Grid cells may use graphs narrower than the main screen's smallest FFT size.
+    sizes = sorted(set(2 * x for x in range(rxGridMinWidth // 2, fftPreferedSizes[0] // 2)
+        if max(_SmallFactors(2 * x)) <= 7)) + fftPreferedSizes
+    while self.columns > 1:		# use fewer columns if a graph would be narrower than rxGridMinWidth
+      self.rx_pane_width = (self.width - self.rx_grid_gap * (self.columns - 1)) // self.columns
+      width = self.rx_pane_width - axes - self.rx_btn_width - self.rx_btn_border * 2
+      if width > rxGridMinWidth:
+        break
+      self.columns -= 1
+    if self.columns < requested:
+      print("multirx_columns %d is too many for this window width; using %d" % (requested, self.columns))
+    if self.columns == 1:
+      self.rx_pane_width = self.width
+      width = data_width - self.rx_btn_width - self.rx_btn_border * 2
+    else:
+      self.rx_grid = wx.Panel(self)
+      self.rx_grid.SetBackgroundColour(conf.color_bg)
+      self.rx_grid_sizer = wx.GridSizer(0, self.columns, self.rx_grid_gap, self.rx_grid_gap)
+      self.rx_grid.SetSizer(self.rx_grid_sizer)
+      self.rx_grid.Hide()
+    if self.columns == 1:
+      sizes = fftPreferedSizes
+    self.rx_data_width = sizes[0]
+    for x in sizes:
       if x >= width:
         break
       else:
@@ -3337,6 +3379,9 @@ class MultiReceiverScreen(wx.SplitterWindow):
     # receivers (Hermes-Lite 2 builds can have up to 12, i.e. 11 sub-receivers).
     max_sub = max(7, min(11, getattr(Hardware, 'hermes_num_rx', 0) - 1))
     if index >= max_sub:
+      return
+    if self.columns > 1:
+      self.AddGridReceiver(index, hide_it)
       return
     if index == 0:
       pane1 = MultiRxGraph(self, self.data_width, self.graph_width, index)
@@ -3371,9 +3416,47 @@ class MultiReceiverScreen(wx.SplitterWindow):
     index += 1		# len(self.receiver_list)
     Hardware.MultiRxCount(index)
     pane1.ChangeBand(application.lastBand)
+  def AddGridReceiver(self, index, hide_it):
+    # Grid layout: every sub-receiver pane is a cell of self.rx_grid, which is
+    # the top window of this splitter while any pane is shown.
+    pane1 = MultiRxGraph(self.rx_grid, self.data_width, self.graph_width, index)
+    self.receiver_list.append(pane1)
+    if hide_it:
+      pane1.Show(False)
+      pane1.graph_display.Show(False)
+    else:
+      for pane in self.receiver_list:	# show a pane that was added hidden, then the new one
+        self.ShowGridPane(pane)
+      if not self.IsSplit():
+        self.rx_grid.Show()
+        self.SplitHorizontally(self.rx_grid, self.rx_zero)
+      self.rx_grid.Layout()
+    self.SizeEqually()
+    Hardware.MultiRxCount(index + 1)
+    pane1.ChangeBand(application.lastBand)
+  def ShowGridPane(self, pane):
+    if self.rx_grid_sizer.GetItem(pane) is None:
+      pane.Show(True)
+      pane.graph_display.Show(True)
+      self.rx_grid_sizer.Add(pane, 1, wx.EXPAND)
+  def DeleteGridReceiver(self, pane):
+    self.receiver_list.remove(pane)
+    if self.rx_grid_sizer.GetItem(pane) is not None:
+      self.rx_grid_sizer.Detach(pane)
+    pane.Hide()
+    # Called from the pane's own menu, so destroy it after the event returns.
+    wx.CallAfter(pane.bandplanWindow.Destroy)
+    wx.CallAfter(pane.Destroy)
+    if not self.rx_grid_sizer.GetChildren() and self.IsSplit():
+      self.Unsplit(self.rx_grid)
+    else:
+      self.rx_grid.Layout()
+      self.SizeEqually()
   def DeleteReceiver(self, pane):
     Hardware.MultiRxCount(len(self.receiver_list) - 1)
-    if len(self.receiver_list) == 1:
+    if self.columns > 1:
+      self.DeleteGridReceiver(pane)
+    elif len(self.receiver_list) == 1:
       self.Unsplit(pane)
       self.receiver_list.remove(pane)
       del pane
@@ -3406,6 +3489,12 @@ class MultiReceiverScreen(wx.SplitterWindow):
       application.Hardware.ChangeBandFilters()
   def SizeEqually(self):
     w, h = self.GetClientSize()
+    if self.columns > 1:
+      # Each row of the grid gets the same height as the main receiver below it.
+      if self.IsSplit():
+        rows = (len(self.rx_grid_sizer.GetChildren()) + self.columns - 1) // self.columns
+        self.SetSashPosition(h * rows // (rows + 1))
+      return
     num = len(self.receiver_list)
     self.SetSashPosition(h * num // (num + 1))
     for rx in self.receiver_list[:-1]:

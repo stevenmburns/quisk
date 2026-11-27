@@ -1700,6 +1700,17 @@ window_width = -1
 window_height = -1
 #window_height = 480
 
+## multirx_columns				Sub-receiver columns, integer
+# Added sub-receivers ("Add Rx") are stacked in one column by default, each the full
+# window width.  With many receivers each one is then very short.  Set this to 2 or
+# more to lay them out in a grid of that many columns instead: each graph is narrower,
+# rows are added as needed and every row gets the same height as the main receiver.
+# For example 3 columns shows 11 sub-receivers in 4 rows; 4 columns in 3 rows.
+# Restart Quisk after changing this.
+multirx_columns = 1
+#multirx_columns = 3
+#multirx_columns = 4
+
 ## window_posX					Window X position, integer
 # The use of startup graph width provides an optimal size for PC screens.  But when running
 # full screen, for example, on a tablet screen or a dedicated display, greater control
