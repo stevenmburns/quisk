@@ -1,0 +1,7 @@
+# Build output
+build/
+dist/
+*.egg-info/
+*.o
+*.pyd
+__pycache__/

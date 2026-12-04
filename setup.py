@@ -51,6 +51,10 @@ elif "freebsd" in sys.platform:	#Build for FreeBSD
   define_macros = [("QUISK_HAVE_PULSEAUDIO", None)] # Pulseaudio is in FreeBSD base
   Modules = [Extension ('quisk._quisk', include_dirs=['.', base_dir + '/include'], library_dirs=['.', base_dir + '/lib'],
              libraries=libraries, sources=sources, define_macros=define_macros)]
+elif sys.platform == "win32":	# Build for Windows
+  # The C modules are compiled beforehand by winbuild/build_win.py with MinGW-w64 GCC
+  # (the C99 complex code does not build with MSVC).  Here we only package them.
+  Modules = []
 else:		# Linux
   define_macros = [("QUISK_HAVE_ALSA", None), ("QUISK_HAVE_PULSEAUDIO", None)]
   libraries = ['asound', 'pulse', 'fftw3', 'm']
@@ -62,7 +66,16 @@ else:		# Linux
   if os.path.isdir("/usr/include/SoapySDR") or os.path.isdir("/usr/local/include/SoapySDR"):
     Modules.append(mSoapy)
 
+win_options = {}
+if sys.platform == "win32":
+  from setuptools.dist import Distribution
+  class BinaryDistribution(Distribution):	# A platform wheel, though setuptools compiles nothing
+    def has_ext_modules(self):
+      return True
+  win_options = dict(distclass=BinaryDistribution, options={'bdist_wheel': {'py_limited_api': 'cp311'}})
+
 setup	(name = 'quisk',
+	**win_options,
 	version = Version,
 	description = 'QUISK is a Software Defined Radio (SDR) transceiver that can control various radio hardware.',
 	long_description = """QUISK is a Software Defined Radio (SDR) transceiver.  

@@ -37,7 +37,10 @@ Repository = "https://github.com/jimahlstrom/quisk"
 Changelog = "https://james.ahlstrom.name/quisk/CHANGELOG.txt"
 
 [tool.setuptools.package-data]
-"quisk.icons" = ["*"]
+# This replaces package_data in setup.py, so list everything the package needs:
+# docs and help pages, icons, and on Windows the prebuilt modules and DLLs.
+"quisk" = ["*.txt", "*.html", "*.dll", "*.pyd", "icons/*"]
+"*" = ["*.txt", "*.pyd"]
 
 [tool.setuptools]
 package-dir = {"quisk" = "."}

@@ -1,0 +1,114 @@
+name: Windows wheel
+
+# Builds a Windows wheel (cp311-abi3-win_amd64) on every push and pull request.
+# Pushing a tag v<version>, e.g. v4.2.57+sb1, also publishes a GitHub release
+# with the wheel attached, versioned from the tag.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-fftw
+            mingw-w64-ucrt-x86_64-soapysdr
+
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".Substring(1)
+          (Get-Content pyproject.toml) -replace '^version = ".*"$', "version = `"$version`"" | Set-Content pyproject.toml
+          Select-String -Path pyproject.toml -Pattern '^version'
+
+      - name: Compile C modules
+        shell: pwsh
+        run: |
+          $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
+          python winbuild/build_win.py --soapy yes
+
+      - name: Build wheel
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip wheel . --no-deps --no-build-isolation -w dist
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quisk-windows-wheel
+          path: dist/*.whl
+
+  test:
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: winbuild
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          allow-prereleases: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: quisk-windows-wheel
+          path: dist
+
+      - name: Install wheel and import the compiled modules
+        shell: pwsh
+        run: |
+          $wheel = (Get-ChildItem dist\*.whl).FullName
+          python -m pip install $wheel
+          # Run from outside the source tree so the installed package is used.
+          cd $env:RUNNER_TEMP
+          python -I ${{ github.workspace }}\winbuild\check_wheel.py
+
+  release:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: quisk-windows-wheel
+          path: dist
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/*.whl \
+            --repo "${{ github.repository }}" \
+            --title "Quisk ${{ github.ref_name }}" \
+            --notes "Windows wheel built from ${{ github.sha }}. Install with: pip install <wheel URL>" \
+            ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
