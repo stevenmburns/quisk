@@ -43,10 +43,12 @@ class BottomWidgets:	# Add extra widgets to the bottom of the screen
       self.text_pa_current = app.QuiskText1(frame, '', bh)
       self.text_fwd_power = app.QuiskText1(frame, '', bh)
       self.text_swr = app.QuiskText1(frame, '', bh)
+      self.text_adc = app.QuiskText1(frame, '', bh)
       self.text_data = self.text_temperature
       self.text_pa_current.Hide()
       self.text_fwd_power.Hide()
       self.text_swr.Hide()
+      self.text_adc.Hide()
       b = app.QuiskPushbutton(frame, self.OnTextDataMenu, '..')
       szr = self.data_sizer = wx.BoxSizer(wx.HORIZONTAL)
       szr.Add(self.text_data, 1, flag=wx.ALIGN_CENTER_VERTICAL)
@@ -62,6 +64,8 @@ class BottomWidgets:	# Add extra widgets to the bottom of the screen
       app.Bind(wx.EVT_MENU, self.OnDataFwdPower, item)
       item = self.text_data_menu.Append(-1, 'SWR')
       app.Bind(wx.EVT_MENU, self.OnDataSwr, item)
+      item = self.text_data_menu.Append(-1, 'ADC peak')
+      app.Bind(wx.EVT_MENU, self.OnDataAdc, item)
     else:
       szr = wx.BoxSizer(wx.HORIZONTAL)
       gbs.Add(szr, (start_row, self.start_col + 10), (1, 18), flag=wx.EXPAND)
@@ -72,11 +76,34 @@ class BottomWidgets:	# Add extra widgets to the bottom of the screen
       self.text_pa_current = wx.StaticText(frame, -1, '', size=size, style=wx.ST_NO_AUTORESIZE)
       self.text_fwd_power = wx.StaticText(frame, -1, '', size=size, style=wx.ST_NO_AUTORESIZE)
       self.text_swr = wx.StaticText(frame, -1, '', size=size, style=wx.ST_NO_AUTORESIZE)
+      self.text_adc = wx.StaticText(frame, -1, '', size=size, style=wx.ST_NO_AUTORESIZE)
+      self.text_adc.SetToolTip("Hermes-Lite 2 ADC peak, dB below full scale, over the last update. "
+        "CLIP and a percentage: the share of 6.8 ms windows in which the ADC reached full scale.")
       flag=wx.ALIGN_LEFT|wx.ALIGN_CENTER_VERTICAL
       szr.Add(self.text_temperature, 0, flag=flag)
       szr.Add(self.text_pa_current, 0, flag=flag)
       szr.Add(self.text_fwd_power, 0, flag=flag)
       szr.Add(self.text_swr, 0, flag=flag)
+      szr.Add(self.text_adc, 0, flag=flag)
+    self.adc_color = None
+  def UpdateAdcText(self):	# ADC meter from gateware with ADC_METER; blank otherwise
+    hw = self.hardware
+    windows = hw.hl2_adc_windows
+    if not windows:
+      text, clip = '', False
+    elif hw.hl2_adc_clipped_windows:
+      text, clip = " ADC CLIP %3.0f%%" % (100.0 * hw.hl2_adc_clipped_windows / windows), True
+    else:
+      peak = hw.hl2_adc_peak
+      text, clip = (" ADC %5.1f dBFS" % (20 * math.log10(peak / 2048.0)) if peak else " ADC  -inf dBFS"), False
+    self.text_adc.SetLabel(text)
+    if clip != self.adc_color:
+      self.adc_color = clip
+      if clip:
+        self.text_adc.SetForegroundColour(wx.Colour(220, 0, 0))
+      else:
+        self.text_adc.SetForegroundColour(self.text_temperature.GetForegroundColour())
+      self.text_adc.Refresh()
   def OnAtu(self, event=None):
     if self.application.remote_control_head:
       cmd =  self.atu_ctrl.GetValue()
@@ -149,6 +176,7 @@ class BottomWidgets:	# Add extra widgets to the bottom of the screen
         self.btnPsCal.active = False
         self.btnPsCal.SetColorNormal()
         self.btnPS.Enable(True)
+    self.UpdateAdcText()
     # Temperature
     temp = self.Code2Temp()
     temp = (" Temp %3.0f" % temp) + u'\u2103'
@@ -234,6 +262,12 @@ class BottomWidgets:	# Add extra widgets to the bottom of the screen
     self.data_sizer.Replace(self.text_data, self.text_fwd_power)
     self.text_data.Hide()
     self.text_data = self.text_fwd_power
+    self.text_data.Show()
+    self.data_sizer.Layout()
+  def OnDataAdc(self, event):
+    self.data_sizer.Replace(self.text_data, self.text_adc)
+    self.text_data.Hide()
+    self.text_data = self.text_adc
     self.text_data.Show()
     self.data_sizer.Layout()
   def OnDataSwr(self, event):
