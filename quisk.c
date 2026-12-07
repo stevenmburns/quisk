@@ -289,6 +289,13 @@ static double * bandscopeAverage = NULL;
 static double * bandscopePixels = NULL;
 static complex double * bandscopeFFT = NULL;
 static double hermes_adc_level = 0.0;		// maximum bandscope sample from the ADC, 0.0 to 1.0
+// Hermes-Lite 2 ADC meter (gateware with ADC_METER): response slot 3 carries, for each 6.8 ms window,
+// C1 C2 = samples at full scale (saturating at 65535), C3[7:4] = window number, C3[3:0] C4 = peak |ADC| 0..2048.
+static int hl2_meter_last_window = -1;		// window number of the last word counted
+static int hl2_meter_windows;			// windows counted since the last read
+static int hl2_meter_peak;			// largest peak in those windows
+static int hl2_meter_clipped_windows;		// windows with at least one clipped sample
+static long hl2_meter_clips;			// clipped samples in those windows
 
 #if SAMPLES_FROM_FILE
 static struct QuiskWav hWav;
@@ -2866,6 +2873,19 @@ static PyObject * get_smeter(PyObject * self, PyObject * args)
 	return PyFloat_FromDouble(Smeter);
 }
 
+static PyObject * get_hl2_adc_meter(PyObject * self, PyObject * args)
+{	// Return (windows, peak, clipped_windows, clips) since the last call, and start again.
+	// windows stays 0 unless the window number changes, so gateware without the meter reads 0.
+	PyObject * ret;
+
+	if (!PyArg_ParseTuple (args, ""))
+		return NULL;
+	ret = Py_BuildValue("iiil", hl2_meter_windows, hl2_meter_peak, hl2_meter_clipped_windows, hl2_meter_clips);
+	hl2_meter_windows = hl2_meter_peak = hl2_meter_clipped_windows = 0;
+	hl2_meter_clips = 0;
+	return ret;
+}
+
 static PyObject * get_hermes_adc(PyObject * self, PyObject * args)
 {
 	if (!PyArg_ParseTuple (args, ""))
@@ -3741,6 +3761,20 @@ static int read_rx_udp10(complex double * samp)	// Read samples from UDP using t
 				hpsdr_AIN3_count++;
 			}
 			else if (dindex == 3) {
+				int win = quisk_hermes_to_pc[14] >> 4;
+				if (win != hl2_meter_last_window) {		// a new window; the slot repeats each word until then
+					int clips = quisk_hermes_to_pc[12] << 8 | quisk_hermes_to_pc[13];
+					int peak = (quisk_hermes_to_pc[14] & 0x0F) << 8 | quisk_hermes_to_pc[15];
+					if (hl2_meter_last_window >= 0) {	// skip the first word: its window may be part-way through
+						hl2_meter_windows++;
+						hl2_meter_clips += clips;
+						if (clips)
+							hl2_meter_clipped_windows++;
+						if (peak > hl2_meter_peak)
+							hl2_meter_peak = peak;
+					}
+					hl2_meter_last_window = win;
+				}
 				hpsdr_AIN4 += quisk_hermes_to_pc[12] << 8 | quisk_hermes_to_pc[13];
 				hpsdr_AIN6 += quisk_hermes_to_pc[14] << 8 | quisk_hermes_to_pc[15];
 				hpsdr_AIN4_count++;
@@ -6109,6 +6143,7 @@ static PyMethodDef QuiskMethods[] = {
 	{"get_overrange", get_overrange, METH_VARARGS, "Return the count of overrange (clip) for the ADC."},
 	{"get_smeter", get_smeter, METH_VARARGS, "Return the S meter reading."},
 	{"get_hermes_adc", get_hermes_adc, METH_VARARGS, "Return the ADC peak level."},
+	{"get_hl2_adc_meter", get_hl2_adc_meter, METH_VARARGS, "Return the Hermes-Lite 2 ADC meter: windows, peak, clipped windows, clips."},
 	{"get_hermes_TFRC", get_hermes_TFRC, METH_VARARGS, "Return the temperature, forward and reverse power and PA current."},
 	{"set_hermes_id", set_hermes_id, METH_VARARGS, "Set the Hermes hardware code version and board ID."},
 	{"set_hermes_filters", quisk_set_hermes_filter, METH_VARARGS, "Set the Hermes filter to use for Rx and Tx."},

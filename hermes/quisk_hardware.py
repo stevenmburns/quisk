@@ -156,6 +156,11 @@ class Hardware(BaseHardware):
     self.hermes_mac = bytearray(6)
     self.hermes_ip = ""
     self.hermes_code_version = -1
+    self.hermes_code_minor = -1
+    # ADC meter (Hermes-Lite 2 gateware 75.15 and later with ADC_METER): set in HeartBeat
+    self.hl2_adc_windows = 0		# 6.8 ms windows since the last update; 0 if the gateware has no meter
+    self.hl2_adc_peak = 0		# peak |ADC| over those windows, 0 to 2048
+    self.hl2_adc_clipped_windows = 0	# windows with at least one sample at full scale
     self.hermes_board_id = -1
     self.is_HermesLite2 = False
     self.hermes_temperature = 0.0
@@ -278,6 +283,7 @@ class Hardware(BaseHardware):
             self.hermes_mac = data[3:9]
             self.hermes_ip = addr[0]
             self.hermes_code_version = data[9]
+            self.hermes_code_minor = data[0x15]
             self.hermes_board_id = data[10]
             self.is_HermesLite2 = self.hermes_board_id == 6 and self.conf.hardware_file_type == "Hermes"
             QS.set_hermes_id(data[9], data[10])
@@ -513,6 +519,9 @@ class Hardware(BaseHardware):
       else:
         (self.hermes_fwd_power, self.hermes_fwd_peak, self.hermes_rev_power, self.hermes_rev_peak,
          self.hermes_pa_current, self.hermes_temperature) = AIN1_avg, AIN1_peak, AIN2_avg, AIN2_peak, AIN3, AIN5
+      windows, peak, clipped, clips = QS.get_hl2_adc_meter()
+      if self.HasAdcMeter():
+        self.hl2_adc_windows, self.hl2_adc_peak, self.hl2_adc_clipped_windows = windows, peak, clipped
       if DEBUG_SENSORS:
         print("AIN 1-6 %4d %4d %4d %4d %4d %4d" % (AIN1_avg, AIN2_avg, AIN3, AIN4, AIN5, AIN6))
       if self.application.bottom_widgets:
@@ -522,6 +531,9 @@ class Hardware(BaseHardware):
       for name in ('hermes_disable_watchdog', 'hermes_tx_buffer_latency', 'hermes_reset_on_disconnect', 'hermes_iob_rxin'):
         self.ImmediateChange(name)
     self.io_board.HeartBeat()
+  def HasAdcMeter(self):	# Response slot 3 carries the ADC meter (Hermes-Lite 2 gateware 75.15 and later)
+    v, m = self.hermes_code_version, self.hermes_code_minor
+    return self.hermes_board_id == 6 and (v > 75 or (v == 75 and m >= 15))
   def RepeaterOffset(self, offset=None):	# Change frequency for repeater offset during Tx
     if offset is None:		# Return True if frequency change is complete
       if time.time() > self.repeater_time0 + self.repeater_delay:
